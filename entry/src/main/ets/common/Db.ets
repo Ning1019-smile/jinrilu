@@ -1,6 +1,6 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
-import { RecordItem, DayMark, MonthSummary, DaySummary, PlaceStat, MonthHighlight, RecType, BackupRecord } from './Types';
+import { RecordItem, DayMark, MonthSummary, DaySummary, PlaceStat, MonthHighlight, RecType, BackupRecord, MediaItem } from './Types';
 
 const STORE_NAME: string = 'diary.db';
 
@@ -15,6 +15,13 @@ const SQL_CREATE_RECORDS: string = 'CREATE TABLE IF NOT EXISTS records (' +
 const SQL_CREATE_SETTINGS: string = 'CREATE TABLE IF NOT EXISTS settings (' +
   'key TEXT PRIMARY KEY, ' +
   'value TEXT NOT NULL DEFAULT \'\')';
+
+const SQL_CREATE_MEDIA: string = 'CREATE TABLE IF NOT EXISTS media (' +
+  'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+  'date TEXT NOT NULL, ' +
+  'path TEXT NOT NULL, ' +
+  'kind INTEGER NOT NULL DEFAULT 0, ' +
+  'created_at INTEGER NOT NULL DEFAULT 0)';
 
 // 单机数据库：所有数据仅保存在手机本地
 export class Db {
@@ -33,6 +40,7 @@ export class Db {
       Db.store = store;
       await store.executeSql(SQL_CREATE_RECORDS);
       await store.executeSql(SQL_CREATE_SETTINGS);
+      await store.executeSql(SQL_CREATE_MEDIA);
     });
     return Db.initPromise;
   }
@@ -88,6 +96,107 @@ export class Db {
     return it;
   }
 
+  // ===== 照片/视频 =====
+
+  static async insertMedia(date: string, path: string, kind: number): Promise<void> {
+    const store = await Db.getStore();
+    const vb: relationalStore.ValuesBucket = {
+      'date': date,
+      'path': path,
+      'kind': kind,
+      'created_at': Date.now()
+    };
+    await store.insert('media', vb);
+  }
+
+  // 导入去重：同日期+同文件名视为同一张
+  static async mediaExists(date: string, fname: string): Promise<boolean> {
+    const store = await Db.getStore();
+    const rs = await store.querySql('SELECT COUNT(*) AS c FROM media WHERE date = ? AND path LIKE ?', [date, '%/' + fname]);
+    let exists = false;
+    if (rs.goToNextRow()) {
+      exists = rs.getLong(rs.getColumnIndex('c')) > 0;
+    }
+    rs.close();
+    return exists;
+  }
+
+  static async getDayMedia(date: string): Promise<Array<MediaItem>> {
+    const store = await Db.getStore();
+    const pred = new relationalStore.RdbPredicates('media');
+    pred.equalTo('date', date).orderByAsc('id');
+    const rs = await store.query(pred);
+    const list: Array<MediaItem> = [];
+    while (rs.goToNextRow()) {
+      const it: MediaItem = {
+        id: rs.getLong(rs.getColumnIndex('id')),
+        date: rs.getString(rs.getColumnIndex('date')),
+        path: rs.getString(rs.getColumnIndex('path')),
+        kind: rs.getLong(rs.getColumnIndex('kind'))
+      };
+      list.push(it);
+    }
+    rs.close();
+    return list;
+  }
+
+  static async getMediaById(id: number): Promise<MediaItem | null> {
+    const store = await Db.getStore();
+    const pred = new relationalStore.RdbPredicates('media');
+    pred.equalTo('id', id);
+    const rs = await store.query(pred);
+    let out: MediaItem | null = null;
+    if (rs.goToNextRow()) {
+      out = {
+        id: rs.getLong(rs.getColumnIndex('id')),
+        date: rs.getString(rs.getColumnIndex('date')),
+        path: rs.getString(rs.getColumnIndex('path')),
+        kind: rs.getLong(rs.getColumnIndex('kind'))
+      };
+    }
+    rs.close();
+    return out;
+  }
+
+  static async deleteMedia(id: number): Promise<void> {
+    const store = await Db.getStore();
+    const pred = new relationalStore.RdbPredicates('media');
+    pred.equalTo('id', id);
+    await store.delete(pred);
+  }
+
+  // 当月照片/视频总数
+  static async countMonthMedia(prefix: string): Promise<number> {
+    const store = await Db.getStore();
+    const rs = await store.querySql('SELECT COUNT(*) AS c FROM media WHERE date LIKE ?', [prefix + '%']);
+    let n = 0;
+    if (rs.goToNextRow()) {
+      n = rs.getLong(rs.getColumnIndex('c'));
+    }
+    rs.close();
+    return n;
+  }
+
+  // 备份导出用：全部照片/视频
+  static async getAllMedia(): Promise<Array<MediaItem>> {
+    const store = await Db.getStore();
+    const pred = new relationalStore.RdbPredicates('media');
+    pred.orderByAsc('id');
+    const rs = await store.query(pred);
+    const list: Array<MediaItem> = [];
+    while (rs.goToNextRow()) {
+      const it: MediaItem = {
+        id: rs.getLong(rs.getColumnIndex('id')),
+        date: rs.getString(rs.getColumnIndex('date')),
+        path: rs.getString(rs.getColumnIndex('path')),
+        kind: rs.getLong(rs.getColumnIndex('kind'))
+      };
+      list.push(it);
+    }
+    rs.close();
+    return list;
+  }
+
   // 当天全部记录（按时间正序）
   static async getDayRecords(date: string): Promise<Array<RecordItem>> {
     const store = await Db.getStore();
@@ -119,7 +228,7 @@ export class Db {
     return out;
   }
 
-  // 月历标记：圆点=有事件/行程，金额=支出
+  // 月历标记：圆点=有事件/行程，金额=支出，小方块=有照片
   static async getMonthMarks(prefix: string): Promise<Array<DayMark>> {
     const store = await Db.getStore();
     const sql = 'SELECT date, ' +
@@ -133,11 +242,24 @@ export class Db {
       const mk: DayMark = {
         day: Number(dateStr.substring(8)),
         hasEventOrPlace: rs.getLong(rs.getColumnIndex('cnt_ep')) > 0,
-        expense: rs.getDouble(rs.getColumnIndex('exp'))
+        expense: rs.getDouble(rs.getColumnIndex('exp')),
+        hasMedia: false
       };
       list.push(mk);
     }
     rs.close();
+    const mrs = await store.querySql('SELECT date, COUNT(*) AS c FROM media WHERE date LIKE ? GROUP BY date', [prefix + '%']);
+    while (mrs.goToNextRow()) {
+      const dateStr = mrs.getString(mrs.getColumnIndex('date'));
+      const day: number = Number(dateStr.substring(8));
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].day === day) {
+          list[i].hasMedia = mrs.getLong(mrs.getColumnIndex('c')) > 0;
+          break;
+        }
+      }
+    }
+    mrs.close();
     return list;
   }
 

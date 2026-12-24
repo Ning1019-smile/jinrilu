@@ -15,14 +15,45 @@ export interface RecordItem {
   amount: number;
 }
 
-// 日历单元格标记：圆点=有事件或行程，数字=支出金额
+// 日历单元格标记：圆点=有事件或行程，数字=支出金额，小方块=有照片
 export interface DayMark {
   day: number;
   hasEventOrPlace: boolean;
   expense: number;
+  hasMedia: boolean;
 }
 
-// 月/日汇总
+// 当日一条照片/视频：kind 0照片 1视频
+export interface MediaItem {
+  id: number;
+  date: string;
+  path: string;  // 相对 filesDir 的路径，如 media/2026-10/m_xxx.jpg
+  kind: number;
+}
+
+// 日期+数量（统计用）
+export interface DateCount {
+  date: string;
+  count: number;
+}
+
+// 备份文件中的一条记录
+export interface BackupRecord {
+  date: string;
+  type: number;
+  content: string;
+  amount: number;
+  created_at: number;
+}
+
+// 备份文件中的一条照片/视频（path 只保留文件名，导入时重新归位）
+export interface BackupMediaEntry {
+  date: string;
+  fname: string;
+  kind: number;
+}
+
+// 月汇总
 export interface MonthSummary {
   recordDays: number;
   expense: number;
@@ -43,15 +74,6 @@ export interface PlaceStat {
 export interface MonthHighlight {
   content: string;
   amount: number;
-}
-
-// 备份文件中的一条记录
-export interface BackupRecord {
-  date: string;
-  type: number;
-  content: string;
-  amount: number;
-  created_at: number;
 }
 
 // 页面跳转参数

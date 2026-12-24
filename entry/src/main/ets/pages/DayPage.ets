@@ -1,10 +1,12 @@
 import { router, promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { Db } from '../common/Db';
-import { RecordItem, DaySummary, DayParams, RecType } from '../common/Types';
+import { MediaStore } from '../common/MediaStore';
+import { RecordItem, DaySummary, DayParams, RecType, MediaItem } from '../common/Types';
 import { Theme, PHRASE_SEP } from '../common/Style';
 import { todayStr, dayTitle, shiftDate, fmtAmount } from '../common/DateUtil';
 
-// 当日页：顶部花销统计 + 事件/行程/收支三区，一行记一条
+// 当日页：顶部花销统计 + 事件/行程/收支/照片四区，一行记一条
 @Entry
 @Component
 struct DayPage {
@@ -13,9 +15,11 @@ struct DayPage {
   @StorageProp('topAvoidPx') topAvoidPx: number = 0;
   @StorageProp('bottomAvoidPx') bottomAvoidPx: number = 0;
   @State dateStr: string = todayStr();
-  @State segIndex: number = 0; // 0事件 1行程 2收支
+  @State segIndex: number = 0; // 0事件 1行程 2收支 3照片
   @State records: Array<RecordItem> = [];
   @State daySum: DaySummary = { expense: 0, income: 0 };
+  @State mediaList: Array<MediaItem> = [];
+  @State previewing: MediaItem | null = null;
   @State inputText: string = '';
   @State amountText: string = '';
   @State noteText: string = '';
@@ -23,6 +27,7 @@ struct DayPage {
   @State editingId: number = -1; // >=0 表示正在编辑该条收支
   @State lastDeleted: RecordItem | null = null;
   private undoTimer: number = -1;
+  private videoCtrl: VideoController = new VideoController();
 
   aboutToAppear(): void {
     const p = router.getParams() as DayParams;
@@ -35,6 +40,7 @@ struct DayPage {
   async reload(): Promise<void> {
     this.records = await Db.getDayRecords(this.dateStr);
     this.daySum = await Db.getDaySummary(this.dateStr);
+    this.mediaList = await Db.getDayMedia(this.dateStr);
   }
 
   fz(base: number): number {
@@ -197,8 +203,47 @@ struct DayPage {
     AppStorage.setOrCreate('dataVersion', v + 1);
   }
 
+  // ===== 照片墙 =====
+
+  // 从相册选照片/视频，复制进应用沙箱
+  async addMedia(): Promise<void> {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const n = await MediaStore.pickAndSave(ctx, this.dateStr);
+      if (n !== null && n > 0) {
+        this.bumpData();
+        this.reload();
+        promptAction.showToast({ message: '已添加 ' + n.toString() + ' 个文件' });
+      }
+    } catch (err) {
+      promptAction.showToast({ message: '添加失败，请重试' });
+    }
+  }
+
+  // 预览层里删除照片/视频（连沙箱文件一起删）
+  async deleteMedia(): Promise<void> {
+    const m = this.previewing;
+    if (m === null) {
+      return;
+    }
+    const ctx = getContext(this) as common.UIAbilityContext;
+    await Db.deleteMedia(m.id);
+    MediaStore.removeFile(ctx, m.path);
+    this.previewing = null;
+    this.bumpData();
+    this.reload();
+    promptAction.showToast({ message: '已删除' });
+  }
+
+  // 沙箱文件的可展示地址
+  mediaUri(m: MediaItem): string {
+    const ctx = getContext(this) as common.UIAbilityContext;
+    return 'file://' + MediaStore.fullPath(ctx, m.path);
+  }
+
   build() {
-    Column() {
+    Stack() {
+      Column() {
       // 顶栏：返回 + 今天
       Row() {
         Text('‹')
@@ -268,7 +313,7 @@ struct DayPage {
       .padding(16)
       .margin({ top: 4, bottom: 10 })
 
-      // 分区：事件 / 行程 / 收支
+      // 分区：事件 / 行程 / 收支 / 照片
       Row() {
         Text('事件')
           .fontSize(this.fz(15))
@@ -300,15 +345,27 @@ struct DayPage {
           .borderRadius(18)
           .backgroundColor(this.segIndex === 2 ? Theme.brandSoft : Color.Transparent)
           .onClick(() => this.switchTab(2))
+        Text('照片')
+          .fontSize(this.fz(15))
+          .fontColor(this.segIndex === 3 ? Theme.brandText : Theme.textMut)
+          .fontWeight(this.segIndex === 3 ? FontWeight.Medium : FontWeight.Regular)
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .borderRadius(18)
+          .backgroundColor(this.segIndex === 3 ? Theme.brandSoft : Color.Transparent)
+          .onClick(() => this.switchTab(3))
       }
       .width('92%')
       .backgroundColor(Theme.segBg)
       .borderRadius(20)
       .padding(3)
 
-      // 记录列表
+      // 记录列表 / 照片墙
       List() {
-        if (this.filtered().length === 0) {
+        if (this.segIndex === 3) {
+          this.photoWall()
+        } else if (this.filtered().length === 0) {
           ListItem() {
             Column() {
               Text('这一天还没有记录')
@@ -360,10 +417,10 @@ struct DayPage {
         .margin({ top: 8 })
       }
 
-      // 底部输入区
+      // 底部输入区（照片分段无输入区）
       if (this.segIndex === 2) {
         this.financeInput()
-      } else {
+      } else if (this.segIndex < 3) {
         this.lineInput()
       }
     }
@@ -371,8 +428,8 @@ struct DayPage {
     .gesture(
       PanGesture({ direction: PanDirection.Horizontal, fingers: 1, distance: 50 })
         .onActionEnd((event: GestureEvent) => {
-          // 左右滑动切换 事件/行程/收支
-          if (event.offsetX < 0 && this.segIndex < 2) {
+          // 左右滑动切换 事件/行程/收支/照片
+          if (event.offsetX < 0 && this.segIndex < 3) {
             this.switchTab(this.segIndex + 1);
           } else if (event.offsetX > 0 && this.segIndex > 0) {
             this.switchTab(this.segIndex - 1);
@@ -382,6 +439,14 @@ struct DayPage {
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.bg)
+
+      // 全屏预览层（照片放大 / 视频播放 / 删除）
+      if (this.previewing !== null) {
+        this.mediaPreview()
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 
   // 事件/行程一行记录
@@ -622,5 +687,125 @@ struct DayPage {
     }
     .width('92%')
     .padding({ top: 8, bottom: 16 })
+  }
+
+  // 照片墙：九宫格缩略图 + 添加按钮
+  @Builder
+  photoWall() {
+    ListItem() {
+      Column() {
+        if (this.mediaList.length === 0) {
+          Column() {
+            Text('这一天还没有照片')
+              .fontSize(this.fz(15))
+              .fontColor(Theme.textMut)
+            Text('拍过的照片、训练的视频都可以放进来')
+              .fontSize(this.fz(13))
+              .fontColor(Theme.textMut)
+              .margin({ top: 6 })
+          }
+          .width('100%')
+          .padding({ top: 40, bottom: 40 })
+        } else {
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+            ForEach(this.mediaList, (m: MediaItem) => {
+              Stack() {
+                if (m.kind === 0) {
+                  Image(this.mediaUri(m))
+                    .width('100%')
+                    .height('100%')
+                    .objectFit(ImageFit.Cover)
+                } else {
+                  Column() {
+                    Text('▶')
+                      .fontSize(this.fz(30))
+                      .fontColor(Color.White)
+                    Text('视频')
+                      .fontSize(this.fz(12))
+                      .fontColor(Color.White)
+                      .margin({ top: 4 })
+                  }
+                  .width('100%')
+                  .height('100%')
+                  .justifyContent(FlexAlign.Center)
+                  .backgroundColor('#33383F')
+                }
+              }
+              .width('31%')
+              .aspectRatio(1)
+              .borderRadius(10)
+              .clip(true)
+              .margin({ right: '2.5%', bottom: 10 })
+              .onClick(() => {
+                this.previewing = m;
+              })
+            }, (m: MediaItem) => m.id.toString() + '#' + m.path)
+          }
+          .width('100%')
+        }
+
+        Button('添加照片或视频')
+          .fontSize(this.fz(15))
+          .height(46)
+          .fontColor($r('app.color.on_brand'))
+          .backgroundColor(Theme.brand)
+          .borderRadius(12)
+          .width('100%')
+          .margin({ top: 8, bottom: 16 })
+          .onClick(() => this.addMedia())
+      }
+      .width('100%')
+    }
+  }
+
+  // 全屏预览：照片放大 / 视频播放 / 删除
+  @Builder
+  mediaPreview() {
+    Column() {
+      Row() {
+        Text('×')
+          .fontSize(this.fz(28))
+          .fontColor(Color.White)
+          .padding({ left: 16, right: 16 })
+          .onClick(() => {
+            this.previewing = null;
+          })
+        Blank()
+        Text(this.previewing !== null && this.previewing.kind === 0 ? '照片' : '视频')
+          .fontSize(this.fz(16))
+          .fontColor(Color.White)
+        Blank()
+        Text('删除')
+          .fontSize(this.fz(15))
+          .fontColor('#FF8A80')
+          .padding({ left: 16, right: 16 })
+          .onClick(() => this.deleteMedia())
+      }
+      .width('100%')
+      .height(48)
+
+      if (this.previewing !== null && this.previewing.kind === 0) {
+        Image(this.mediaUri(this.previewing))
+          .objectFit(ImageFit.Contain)
+          .layoutWeight(1)
+          .width('100%')
+          .onClick(() => {
+            this.previewing = null;
+          })
+      } else {
+        Video({
+          src: this.previewing !== null ? this.mediaUri(this.previewing) : '',
+          controller: this.videoCtrl
+        })
+          .autoPlay(true)
+          .controls(true)
+          .width('100%')
+          .layoutWeight(1)
+          .objectFit(ImageFit.Contain)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#000000')
   }
 }

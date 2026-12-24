@@ -59,6 +59,10 @@
     {
       "name": "tag_expense_bg",
       "value": "#FBEDE9"
+    },
+    {
+      "name": "media_dot",
+      "value": "#D98A1F"
     }
   ]
 }

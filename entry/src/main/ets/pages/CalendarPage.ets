@@ -10,6 +10,7 @@ export class Cell {
   day: number = 0;
   hasEventOrPlace: boolean = false;
   expense: number = -1; // -1 表示不显示金额
+  hasMedia: boolean = false; // 有照片/视频
   isToday: boolean = false;
   blank: boolean = false;
 }
@@ -22,6 +23,7 @@ export struct CalendarPage {
   @State month: number = new Date().getMonth() + 1;
   @State cells: Array<Cell> = [];
   @State summary: MonthSummary = { recordDays: 0, expense: 0, income: 0 };
+  @State photoCount: number = 0;
   @State todayDate: string = todayStr();
   @StorageProp('dataVersion') @Watch('onDataChanged') dataVersion: number = 0;
 
@@ -56,6 +58,7 @@ export struct CalendarPage {
       const mk = map.get(dateStr);
       if (mk !== undefined) {
         c.hasEventOrPlace = mk.hasEventOrPlace;
+        c.hasMedia = mk.hasMedia;
         if (mk.expense > 0) {
           c.expense = mk.expense;
         }
@@ -64,6 +67,7 @@ export struct CalendarPage {
     }
     this.cells = arr;
     this.summary = await Db.getMonthSummary(prefix);
+    this.photoCount = await Db.countMonthMedia(prefix);
   }
 
   fz(base: number): number {
@@ -188,7 +192,7 @@ export struct CalendarPage {
               this.dayCell(c)
             }
           }
-        }, (c: Cell, idx: number) => idx.toString() + '#' + c.date + '#' + (c.hasEventOrPlace ? 'e' : '') + (c.expense >= 0 ? c.expense.toString() : ''))
+        }, (c: Cell, idx: number) => idx.toString() + '#' + c.date + '#' + (c.hasEventOrPlace ? 'e' : '') + (c.hasMedia ? 'm' : '') + (c.expense >= 0 ? c.expense.toString() : ''))
       }
       .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr 1fr')
       .rowsGap(4)
@@ -197,7 +201,7 @@ export struct CalendarPage {
       .padding({ left: 8, right: 8 })
 
       // 标注说明
-      Text('数字为当日支出，圆点表示当天有事件或行程')
+      Text('数字为当日支出，圆点表示当天有事件或行程，方块表示有照片')
         .fontSize(this.fz(12))
         .fontColor(Theme.textMut)
         .width('92%')
@@ -226,6 +230,15 @@ export struct CalendarPage {
       .borderRadius(12)
       .padding({ top: 12, bottom: 12 })
       .margin({ top: 12 })
+
+      if (this.photoCount > 0) {
+        Text('本月照片视频 ' + this.photoCount.toString() + ' 个')
+          .fontSize(this.fz(13))
+          .fontColor(Theme.textMut)
+          .width('92%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 8 })
+      }
 
       Text('所有数据仅保存在本机')
         .fontSize(this.fz(12))
@@ -266,19 +279,30 @@ export struct CalendarPage {
       }
       // 标记区固定高度：日期数字位置不随有无标记变化
       Column() {
-        if (c.expense >= 0) {
-          Text(fmtAmount(c.expense))
-            .fontSize(this.fz(11))
-            .fontColor(Theme.brandText)
-            .maxLines(1)
+        Row() {
+          if (c.hasMedia) {
+            Column()
+              .width(6)
+              .height(6)
+              .borderRadius(2)
+              .backgroundColor(Theme.mediaDot)
+              .margin({ right: 4 })
+          }
+          if (c.expense >= 0) {
+            Text(fmtAmount(c.expense))
+              .fontSize(this.fz(11))
+              .fontColor(Theme.brandText)
+              .maxLines(1)
+          }
         }
+        .justifyContent(FlexAlign.Center)
         if (c.hasEventOrPlace) {
           Column()
             .width(5)
             .height(5)
             .borderRadius(3)
             .backgroundColor(Theme.brand)
-            .margin({ top: c.expense >= 0 ? 1 : 0 })
+            .margin({ top: 1 })
         }
       }
       .width('100%')

@@ -14,6 +14,7 @@ export class Theme {
   static readonly onBrand: Resource = $r('app.color.on_brand');
   static readonly segBg: Resource = $r('app.color.seg_bg');
   static readonly tagExpenseBg: Resource = $r('app.color.tag_expense_bg');
+  static readonly mediaDot: Resource = $r('app.color.media_dot');
 }
 
 // 常用语之间的分隔符

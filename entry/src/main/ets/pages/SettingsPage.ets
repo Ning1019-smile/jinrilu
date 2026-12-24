@@ -1,4 +1,5 @@
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { Db } from '../common/Db';
 import { Backup } from '../common/Backup';
 import { PrivacyDialog } from '../common/PrivacyDialog';
@@ -84,9 +85,14 @@ export struct SettingsPage {
 
   async exportData(): Promise<void> {
     try {
-      const n = await Backup.exportAll();
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const n = await Backup.exportAll(ctx);
       if (n !== null) {
-        promptAction.showToast({ message: '已导出 ' + n.toString() + ' 条记录' });
+        let msg: string = '已导出 ' + n.records.toString() + ' 条记录';
+        if (n.media > 0) {
+          msg += '、' + n.media.toString() + ' 个照片视频';
+        }
+        promptAction.showToast({ message: msg });
       }
     } catch (err) {
       promptAction.showToast({ message: '导出失败，请重试' });
@@ -95,10 +101,15 @@ export struct SettingsPage {
 
   async importData(): Promise<void> {
     try {
-      const res = await Backup.importMerge();
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const res = await Backup.importMerge(ctx);
       if (res !== null) {
         this.bumpData();
-        promptAction.showToast({ message: '导入完成：新增 ' + res.added.toString() + ' 条，重复跳过 ' + res.skipped.toString() + ' 条' });
+        let msg: string = '导入完成：新增 ' + res.added.toString() + ' 条，重复跳过 ' + res.skipped.toString() + ' 条';
+        if (res.media > 0) {
+          msg += '，照片视频 ' + res.media.toString() + ' 个';
+        }
+        promptAction.showToast({ message: msg });
       }
     } catch (err) {
       promptAction.showToast({ message: '导入失败，请选择正确的备份文件' });

@@ -14,6 +14,7 @@ export struct ReviewPage {
   @State summary: MonthSummary = { recordDays: 0, expense: 0, income: 0 };
   @State placeStats: Array<PlaceStat> = [];
   @State maxExpense: MonthHighlight | null = null;
+  @State photoCount: number = 0;
   @StorageProp('dataVersion') @Watch('onDataChanged') dataVersion: number = 0;
   private curYear: number = new Date().getFullYear();
   private curMonth: number = new Date().getMonth() + 1;
@@ -27,6 +28,7 @@ export struct ReviewPage {
     this.summary = await Db.getMonthSummary(prefix);
     this.placeStats = await Db.getPlaceStats(prefix);
     this.maxExpense = await Db.getMaxExpense(prefix);
+    this.photoCount = await Db.countMonthMedia(prefix);
   }
 
   // 记一笔/删一笔后自动刷新本页数据
@@ -155,6 +157,18 @@ export struct ReviewPage {
           }
           .width('100%')
           .padding({ top: 6, bottom: 6 })
+
+          if (this.photoCount > 0) {
+            Row() {
+              Text('照片视频').fontSize(this.fz(14)).fontColor(Theme.textMut).layoutWeight(1)
+              Text(this.photoCount.toString() + ' 个')
+                .fontSize(this.fz(15))
+                .fontColor(Theme.text)
+                .fontWeight(FontWeight.Medium)
+            }
+            .width('100%')
+            .padding({ top: 6, bottom: 6 })
+          }
 
           Row() {
             Text('本月支出').fontSize(this.fz(14)).fontColor(Theme.textMut).layoutWeight(1)
